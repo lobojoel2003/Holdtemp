@@ -31,21 +31,23 @@ jobs:
       - name: Test
         run: go test -count=1 ./...
       - name: Release notes from CHANGELOG.md
+        # Written outside the checkout: GoReleaser refuses a dirty work tree.
         run: |
           version="${GITHUB_REF_NAME#v}"
+          notes="$RUNNER_TEMP/release-notes.md"
           awk -v v="$version" '
             /^## \[/ { if (p) exit; if (index($0, "[" v "]")) { p = 1; next } }
-            p' CHANGELOG.md > release-notes.md
-          if [ ! -s release-notes.md ]; then
+            p' CHANGELOG.md > "$notes"
+          if [ ! -s "$notes" ]; then
             echo "::error::CHANGELOG.md has no section for $version"; exit 1
           fi
-          cat release-notes.md
+          cat "$notes"
       - name: Build and publish with GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean --release-notes=release-notes.md
+          args: release --clean --release-notes=${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUILD_NUMBER: ${{ github.run_number }}
