@@ -1,0 +1,126 @@
+# Holdtemp hub configuration.
+#
+# Every key is optional: `holdtemp serve` with no file at all starts a hub
+# with the defaults shown here. Units and sensors can also be managed from
+# the app (Settings → Units), so most kitchens only need the `notify:` block.
+#
+# ${VAR} is replaced with the environment variable VAR, which keeps secrets
+# such as SMS tokens out of this file.
+
+kitchen:
+  name: "Rosa's Taqueria"
+  timezone: America/Chicago   # IANA zone; empty = the system time zone
+  temp_unit: F                # F or C (each device can override in the app)
+  language: en                # en, es or zh: default for reports and alerts
+  hours: "06:00-23:00"        # check reminders are only sent while open
+  staff: [RM, JL, Ana, 小王]   # offered as one-tap initials in the app
+
+http:
+  listen: ":8080"
+  base_url: "http://holdtemp.local:8080"   # used for links in alerts
+
+auth:
+  # Leave both PINs empty on a trusted kitchen network. With a staff PIN,
+  # the app asks for it once per device. With an admin PIN, only admins can
+  # change units, sensors and settings.
+  staff_pin: ""
+  admin_pin: ""
+  # Bearer tokens accepted by POST /api/v1/ingest… (phones, gateways, ESP32s).
+  # Empty = accept readings from anyone who can reach the hub.
+  ingest_tokens: []
+
+database:
+  driver: sqlite              # sqlite or postgres
+  dsn: holdtemp.db            # a file path, or postgres://user:pass@host/db
+
+sensors:
+  store_every: 1m             # keep one reading per sensor per minute
+  offline_after: 15m          # alert when a sensor goes quiet this long
+  retention_days: 730         # readings older than this are pruned
+  low_battery_mv: 2500
+  low_battery_pct: 15
+
+ble:
+  enabled: true               # built-in scanner, Linux with BlueZ only
+  adapter: hci0
+  allow: []                   # e.g. ["CB:B8:33:4C:88:4F"]; empty = all supported sensors
+
+mqtt:
+  enabled: false
+  broker: tcp://localhost:1883
+  client_id: holdtemp
+  username: ""
+  password: ""
+  topic_prefix: holdtemp      # state: holdtemp/state/<unit>, alerts: holdtemp/alerts
+  publish_state: true
+  subscribe:
+    # Readings from `holdtemp collect` running on another Pi:
+    - topic: holdtemp/readings/+
+      format: holdtemp
+    # Theengs Gateway / OpenMQTTGateway:
+    # - topic: home/+/BTtoMQTT/+
+    #   format: theengs
+    # Ruuvi Gateway (MQTT mode):
+    # - topic: ruuvi/+/+
+    #   format: ruuvi-gateway
+    # A bare number per topic, e.g. ESPHome: the sensor id is the topic.
+    # - topic: esphome/+/sensor/+/state
+    #   format: value
+    #   unit: C
+
+alerts:
+  repeat: 1h                  # re-send an unacknowledged alarm this often
+  recover_after: 5m           # back in range this long clears an alarm
+  daily_summary: "06:30"      # overnight summary for the opening cook; "" = off
+
+cooling:
+  nudge_every: 30m            # remind the shift to probe the food
+  warn_before: 30m            # warn ahead of each stage deadline
+
+report:
+  check_times: ["08:00", "14:00", "20:00"]  # sensor readings printed as log entries
+  template: ""                # path to your own html/template (see docs/reports.md)
+  footer: "Records kept per our HACCP plan. Questions: ask for the person in charge."
+
+notify:
+  # ntfy: free push notifications to the ntfy app (https://ntfy.sh), or self-hosted.
+  - type: ntfy
+    name: kitchen-phone
+    url: https://ntfy.sh/rosas-kitchen-8f3k2   # pick a hard-to-guess topic
+    events: [critical, warning, recovered, nudge]
+    language: es
+  # Twilio SMS to the owner, only for alarms that need someone to act.
+  - type: twilio
+    name: owner-sms
+    account_sid: ${TWILIO_ACCOUNT_SID}
+    auth_token: ${TWILIO_AUTH_TOKEN}
+    from: "+15005550006"
+    to: ["+15555550123"]
+    events: [critical, recovered, summary]
+    language: en
+  # Any JSON webhook: Home Assistant, Slack/Discord bridges, your own script.
+  # - type: webhook
+  #   url: https://example.com/hooks/holdtemp
+  #   headers: {Authorization: "Bearer ${WEBHOOK_TOKEN}"}
+  #   events: [critical, warning, recovered]
+
+units:
+  # Seeded on start, matched by slug. Limits default by kind:
+  # cooler ≤ 41°F, freezer ≤ 0°F, hot_holding ≥ 135°F (checked by hand).
+  - slug: walk-in
+    name: Walk-in cooler
+    kind: cooler
+    sensor: "CB:B8:33:4C:88:4F"   # RuuviTag MAC, or an MQTT/HTTP sensor id
+    alert_delay: 30m              # ignore door-opening spikes shorter than this
+  - slug: reach-in
+    name: Reach-in (line)
+    kind: cooler
+  - slug: freezer
+    name: Chest freezer
+    kind: freezer
+    max: 0F
+    alert_delay: 45m              # rides out defrost cycles
+  - slug: steam-table
+    name: Steam table
+    kind: hot_holding
+    check_every: 2h               # nudge the line to probe hot-held food
