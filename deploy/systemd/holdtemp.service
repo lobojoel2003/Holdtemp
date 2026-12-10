@@ -1,0 +1,30 @@
+[Unit]
+Description=Holdtemp hub (cooler and cooling logs)
+Documentation=https://github.com/lobojoel2003/Holdtemp
+Wants=network-online.target bluetooth.target
+After=network-online.target bluetooth.target
+
+[Service]
+Type=simple
+User=holdtemp
+Group=holdtemp
+SupplementaryGroups=bluetooth
+WorkingDirectory=/var/lib/holdtemp
+Environment=HOLDTEMP_CONFIG=/etc/holdtemp/holdtemp.yaml
+EnvironmentFile=-/etc/default/holdtemp
+ExecStart=/usr/bin/holdtemp serve
+Restart=always
+RestartSec=5
+# Hardening: the hub only needs its data directory, the network and D-Bus.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/holdtemp
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

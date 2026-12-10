@@ -1,0 +1,149 @@
+# GoReleaser configuration: cross-compiled binaries, archives, checksums,
+# .deb/.rpm packages with a systemd service, and the GitHub release.
+# Docker images are built by .github/workflows/release.yml.
+version: 2
+project_name: holdtemp
+
+before:
+  hooks:
+    - go mod tidy
+    - go mod verify
+
+builds:
+  # Main build. Linux arm is ARMv6 so one 32-bit package runs on every
+  # Raspberry Pi (Raspberry Pi OS "armhf" is ARMv6 hard-float).
+  - id: holdtemp
+    main: ./cmd/holdtemp
+    binary: holdtemp
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64, arm]
+    goarm: ["6"]
+    ignore:
+      - { goos: darwin, goarch: arm }
+      - { goos: windows, goarch: arm }
+      - { goos: windows, goarch: arm64 }
+    flags:
+      - -trimpath
+    ldflags: &ldflags
+      - -s -w
+      - -X github.com/lobojoel2003/holdtemp/internal/version.Version={{ .Tag }}
+      - -X github.com/lobojoel2003/holdtemp/internal/version.Commit={{ .FullCommit }}
+      - -X github.com/lobojoel2003/holdtemp/internal/version.Date={{ .CommitDate }}
+      - -X github.com/lobojoel2003/holdtemp/internal/version.Build={{ envOrDefault "BUILD_NUMBER" "0" }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+  # ARMv7 archive for other 32-bit boards (not packaged as .deb/.rpm).
+  - id: holdtemp-armv7
+    main: ./cmd/holdtemp
+    binary: holdtemp
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [arm]
+    goarm: ["7"]
+    flags:
+      - -trimpath
+    ldflags: *ldflags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}
+    files:
+      - README.md
+      - CHANGELOG.md
+      - LICENSE
+      - src: drivers/LICENSE
+        dst: LICENSE-drivers
+      - src: internal/config/holdtemp.example.yaml
+        dst: holdtemp.example.yaml
+      - src: deploy/systemd/*.service
+        dst: systemd
+        strip_parent: true
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+nfpms:
+  - id: packages
+    ids: [holdtemp]
+    package_name: holdtemp
+    file_name_template: "{{ .ConventionalFileName }}"
+    vendor: Holdtemp
+    homepage: https://github.com/lobojoel2003/Holdtemp
+    maintainer: Joel Stain Lobo <216109741+lobojoel2003@users.noreply.github.com>
+    description: |-
+      Cooler and cooling logs from cheap sensors for small kitchens.
+      Reads inexpensive Bluetooth thermometers (RuuviTag, Xiaomi, Govee,
+      SwitchBot, BTHome), texts the owner when a cooler drifts warm, times
+      cooling through the Food Code's two stages and prints inspection logs.
+    license: AGPL-3.0-or-later
+    section: utils
+    priority: optional
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    recommends: [bluez]
+    suggests: [mosquitto]
+    contents:
+      - src: deploy/systemd/holdtemp.service
+        dst: /lib/systemd/system/holdtemp.service
+      - src: deploy/systemd/holdtemp-collect.service
+        dst: /lib/systemd/system/holdtemp-collect.service
+      - src: deploy/packaging/holdtemp.yaml
+        dst: /etc/holdtemp/holdtemp.yaml
+        type: config|noreplace
+        file_info:
+          mode: 0640
+      - src: deploy/packaging/default.env
+        dst: /etc/default/holdtemp
+        type: config|noreplace
+        file_info:
+          mode: 0640
+      - src: internal/config/holdtemp.example.yaml
+        dst: /usr/share/doc/holdtemp/holdtemp.example.yaml
+      - src: README.md
+        dst: /usr/share/doc/holdtemp/README.md
+      - src: LICENSE
+        dst: /usr/share/doc/holdtemp/LICENSE
+      - src: drivers/LICENSE
+        dst: /usr/share/doc/holdtemp/LICENSE-drivers
+      - dst: /var/lib/holdtemp
+        type: dir
+        file_info:
+          mode: 0750
+    scripts:
+      postinstall: deploy/packaging/postinstall.sh
+      preremove: deploy/packaging/preremove.sh
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  disable: true # release notes come from CHANGELOG.md
+
+release:
+  github:
+    owner: lobojoel2003
+    name: Holdtemp
+  name_template: "Holdtemp {{ .Tag }}"
+  footer: |
+    ## Install
+
+    **Raspberry Pi / Debian / Ubuntu** (64-bit Pi OS: `arm64`; 32-bit Pi OS on any Pi: `armhf`; PCs: `amd64`):
+    ```bash
+    curl -LO https://github.com/lobojoel2003/Holdtemp/releases/download/{{ .Tag }}/holdtemp_{{ .Version }}_arm64.deb
+    sudo apt install ./holdtemp_{{ .Version }}_arm64.deb
+    ```
+    **Docker:** `docker run -p 8080:8080 -v holdtemp:/data ghcr.io/lobojoel2003/holdtemp:{{ .Version }}`
+
+    **Try it without sensors:** download the archive for your system and run `holdtemp demo`.
+
+    Verify downloads with `sha256sum -c checksums.txt`.

@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "::error::not gofmt'ed:"; echo "$unformatted"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Web app (syntax and translations)
+        run: |
+          for f in web/static/js/*.js; do node --input-type=module --check < "$f"; done
+          node --check web/static/sw.js
+          node scripts/check-web.mjs
+
+  test:
+    name: Test (SQLite + PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: holdtemp
+          POSTGRES_PASSWORD: holdtemp
+          POSTGRES_DB: holdtemp_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U holdtemp"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Unit and integration tests (SQLite, race detector)
+        run: go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+      - name: Store tests on PostgreSQL
+        env:
+          HOLDTEMP_TEST_POSTGRES: postgres://holdtemp:holdtemp@localhost:5432/holdtemp_test?sslmode=disable
+        run: go test -race -count=1 -v ./internal/store/...
+      - name: Fuzz the sensor decoders
+        run: go test -run='^$' -fuzz=FuzzParseAndDecode -fuzztime=30s ./drivers
+      - name: Coverage summary
+        run: |
+          echo "### Test coverage" >> "$GITHUB_STEP_SUMMARY"
+          go tool cover -func=coverage.out | tail -1 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+
+  build:
+    name: Build packages (snapshot)
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Cross-compile, archive and package with GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+      - name: Smoke test the linux/amd64 binary
+        run: |
+          bin="$(find dist -path '*linux_amd64*' -name holdtemp -type f | head -1)"
+          "$bin" version
+          "$bin" version | grep -q "build ${{ github.run_number }}"
+          "$bin" config > /tmp/example.yaml
+          "$bin" demo -listen 127.0.0.1:8085 -db /tmp/demo.db &
+          pid=$!
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8085/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8085/api/v1/units | grep -q "Walk-in cooler"
+          curl -fsS "http://127.0.0.1:8085/report?lang=es" | grep -q "Registro de temperaturas"
+          kill "$pid"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: holdtemp-build-${{ github.run_number }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.deb
+            dist/*.rpm
+            dist/checksums.txt
+          retention-days: 14
+
+  docker:
+    name: Docker image
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: holdtemp:ci
+          build-args: |
+            VERSION=ci-${{ github.run_number }}
+            COMMIT=${{ github.sha }}
+            BUILD=${{ github.run_number }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test the image
+        run: |
+          docker run --rm holdtemp:ci version
+          docker run -d --name ht -p 8086:8080 --entrypoint /usr/bin/holdtemp holdtemp:ci demo
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8086/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8086/api/v1/status | grep -q '"version"'
+          docker rm -f ht

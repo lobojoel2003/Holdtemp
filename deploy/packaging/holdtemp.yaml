@@ -1,0 +1,43 @@
+# Holdtemp hub configuration (installed by the package).
+# The full annotated example is in /usr/share/doc/holdtemp/holdtemp.example.yaml
+# and `holdtemp config` prints it. Restart after editing:
+#   sudo systemctl restart holdtemp
+
+kitchen:
+  name: "My kitchen"
+  timezone: ""              # e.g. America/Chicago; empty = this machine's zone
+  temp_unit: F              # F or C
+  language: en              # en, es or zh
+  hours: "06:00-23:00"
+  staff: []
+
+http:
+  listen: ":8080"
+
+auth:
+  staff_pin: ""
+  admin_pin: ""
+
+database:
+  driver: sqlite
+  dsn: /var/lib/holdtemp/holdtemp.db
+
+ble:
+  enabled: true
+  adapter: hci0
+
+# Alerts: uncomment one or more channels. Secrets can live in
+# /etc/default/holdtemp and be referenced as ${VAR}.
+notify: []
+#  - type: ntfy
+#    url: https://ntfy.sh/pick-a-long-random-topic
+#    events: [critical, warning, recovered, nudge]
+#  - type: twilio
+#    account_sid: ${TWILIO_ACCOUNT_SID}
+#    auth_token: ${TWILIO_AUTH_TOKEN}
+#    from: "+15005550006"
+#    to: ["+15555550123"]
+#    events: [critical, recovered, summary]
+
+# Units can be added in the app (Settings → Units) instead.
+units: []

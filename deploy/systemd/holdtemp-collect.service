@@ -1,0 +1,23 @@
+[Unit]
+Description=Holdtemp collector (forwards nearby BLE sensors to the hub over MQTT)
+Documentation=https://github.com/lobojoel2003/Holdtemp
+Wants=network-online.target bluetooth.target
+After=network-online.target bluetooth.target
+
+[Service]
+Type=simple
+User=holdtemp
+Group=holdtemp
+SupplementaryGroups=bluetooth
+EnvironmentFile=-/etc/default/holdtemp
+# Set HOLDTEMP_MQTT_BROKER=tcp://<hub>:1883 in /etc/default/holdtemp
+ExecStart=/usr/bin/holdtemp collect
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

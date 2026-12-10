@@ -1,0 +1,19 @@
+# Build output
+/holdtemp
+/holdtemp.exe
+/dist/
+coverage.out
+*.test
+
+# Local data and configuration
+*.db
+*.db-shm
+*.db-wal
+/holdtemp.yaml
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+node_modules/

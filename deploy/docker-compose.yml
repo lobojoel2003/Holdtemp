@@ -1,0 +1,35 @@
+# Holdtemp with an MQTT broker for remote collectors and gateways.
+#   docker compose -f deploy/docker-compose.yml up -d
+# then open http://<this machine>:8080
+#
+# Built-in Bluetooth scanning needs the host's BlueZ over D-Bus. On a
+# Raspberry Pi the simplest route is the .deb package; in Docker, uncomment
+# the D-Bus lines below (the container then runs as root to talk to BlueZ).
+
+services:
+  holdtemp:
+    image: ghcr.io/lobojoel2003/holdtemp:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: America/Chicago
+      # TWILIO_ACCOUNT_SID: ...
+      # TWILIO_AUTH_TOKEN: ...
+    volumes:
+      - holdtemp-data:/data
+      - ./holdtemp.yaml:/data/holdtemp.yaml:ro
+      # - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+    # user: root
+    depends_on:
+      - mosquitto
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    command: mosquitto -c /mosquitto-no-auth.conf
+
+volumes:
+  holdtemp-data:

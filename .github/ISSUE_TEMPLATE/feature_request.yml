@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an improvement, a sensor, a translation or a report format
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve in your kitchen?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Holdtemp to do?
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Sensor documentation, your health department's log form, screenshots…

@@ -1,0 +1,37 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `holdtemp version`, or Settings → About in the app.
+      placeholder: holdtemp v0.1.0 (build 12, commit abc1234, …)
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How is Holdtemp installed?
+      options: [".deb / .rpm package", Docker, Binary from a release, Built from source]
+    validations:
+      required: true
+  - type: input
+    id: sensors
+    attributes:
+      label: Sensors and gateways
+      placeholder: e.g. 3 RuuviTags, 1 Xiaomi with pvvx firmware, Ruuvi Gateway over MQTT
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`journalctl -u holdtemp --since '1 hour ago'` or `docker logs holdtemp`. Remove phone numbers and tokens."
+      render: text
