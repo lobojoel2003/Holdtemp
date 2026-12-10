@@ -35,7 +35,8 @@ network.
 
 ### MQTT
 
-Enable `mqtt:` in `holdtemp.yaml` and list topics with their format:
+Enable `mqtt:` in `holdtemp.yaml` (broker `tcp://host:1883`, or
+`ssl://host:8883` for TLS; MQTT 3.1.1) and list topics with their format:
 
 | format | Typical topic | Payload |
 |---|---|---|

@@ -14,30 +14,24 @@ import (
 	"sync"
 	"time"
 
-	mqtt "github.com/eclipse/paho.mqtt.golang"
-
 	"github.com/lobojoel2003/holdtemp/internal/config"
 	"github.com/lobojoel2003/holdtemp/internal/hub"
 	"github.com/lobojoel2003/holdtemp/internal/model"
+	"github.com/lobojoel2003/holdtemp/internal/mqtt"
 	"github.com/lobojoel2003/holdtemp/internal/temp"
 )
 
-func clientOptions(cfg config.MQTT, clientID string, log *slog.Logger) *mqtt.ClientOptions {
-	o := mqtt.NewClientOptions().
-		AddBroker(cfg.Broker).
-		SetClientID(clientID).
-		SetAutoReconnect(true).
-		SetConnectRetry(true).
-		SetConnectRetryInterval(10*time.Second).
-		SetMaxReconnectInterval(time.Minute).
-		SetOrderMatters(false).
-		SetKeepAlive(30*time.Second).
-		SetWill(cfg.TopicPrefix+"/status/"+clientID, "offline", 1, true)
-	if cfg.Username != "" {
-		o.SetUsername(cfg.Username).SetPassword(cfg.Password)
-	}
-	o.SetConnectionLostHandler(func(_ mqtt.Client, err error) { log.Warn("mqtt connection lost", "err", err) })
-	return o
+func newClient(cfg config.MQTT, clientID string, log *slog.Logger, onConnect func()) *mqtt.Client {
+	return mqtt.New(mqtt.Options{
+		Broker:    cfg.Broker,
+		ClientID:  clientID,
+		Username:  cfg.Username,
+		Password:  cfg.Password,
+		KeepAlive: 30 * time.Second,
+		Will:      &mqtt.Message{Topic: cfg.TopicPrefix + "/status/" + clientID, Payload: []byte("offline"), QoS: 1, Retain: true},
+		OnConnect: onConnect,
+		Log:       log,
+	})
 }
 
 // RunMQTT connects the hub to an MQTT broker: it subscribes to the
@@ -48,52 +42,47 @@ func RunMQTT(ctx context.Context, cfg config.MQTT, h *hub.Hub, log *slog.Logger)
 	if len(subs) == 0 {
 		subs = []config.Subscription{{Topic: cfg.TopicPrefix + "/readings/+", Format: "holdtemp"}}
 	}
-	o := clientOptions(cfg, cfg.ClientID, log)
-	o.SetOnConnectHandler(func(c mqtt.Client) {
-		log.Info("mqtt connected", "broker", cfg.Broker)
-		c.Publish(cfg.TopicPrefix+"/status/"+cfg.ClientID, 1, true, "online")
-		for _, s := range subs {
-			s := s
-			unit, _ := temp.ParseUnit(s.Unit)
-			if unit == "" {
-				unit = temp.C
-			}
-			tok := c.Subscribe(s.Topic, 0, func(_ mqtt.Client, m mqtt.Message) {
-				r, err := ParseMQTT(s.Format, m.Topic(), m.Payload(), unit, time.Now())
-				if err != nil {
-					if !errors.Is(err, ErrNoTemperature) {
-						log.Debug("mqtt payload ignored", "topic", m.Topic(), "err", err)
-					}
-					return
-				}
-				h.Ingest(ctx, r)
-			})
-			if tok.WaitTimeout(10*time.Second) && tok.Error() != nil {
-				log.Error("mqtt subscribe failed", "topic", s.Topic, "err", tok.Error())
-			}
+	status := cfg.TopicPrefix + "/status/" + cfg.ClientID
+	var c *mqtt.Client
+	c = newClient(cfg, cfg.ClientID, log, func() { c.Publish(status, 1, true, []byte("online")) })
+	for _, s := range subs {
+		s := s
+		unit, _ := temp.ParseUnit(s.Unit)
+		if unit == "" {
+			unit = temp.C
 		}
-	})
-	c := mqtt.NewClient(o)
-	c.Connect() // retries in the background
-	defer c.Disconnect(500)
-
-	if !cfg.PublishState {
-		<-ctx.Done()
-		return nil
+		if err := c.Subscribe(s.Topic, func(m mqtt.Message) {
+			r, err := ParseMQTT(s.Format, m.Topic, m.Payload, unit, time.Now())
+			if err != nil {
+				if !errors.Is(err, ErrNoTemperature) {
+					log.Debug("mqtt payload ignored", "topic", m.Topic, "err", err)
+				}
+				return
+			}
+			h.Ingest(ctx, r)
+		}); err != nil {
+			return err
+		}
 	}
-	events, cancel := h.Bus().Subscribe()
-	defer cancel()
+	var events <-chan hub.Event
+	if cfg.PublishState {
+		ch, cancel := h.Bus().Subscribe()
+		defer cancel()
+		events = ch
+	}
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { c.Run(runCtx); close(done) }()
+	defer func() { <-done }()
+	defer stop()
 	for {
 		select {
 		case <-ctx.Done():
-			c.Publish(cfg.TopicPrefix+"/status/"+cfg.ClientID, 1, true, "offline").WaitTimeout(time.Second)
+			c.Publish(status, 1, true, []byte("offline"))
 			return nil
 		case e, ok := <-events:
 			if !ok {
 				return nil
-			}
-			if !c.IsConnectionOpen() {
-				continue
 			}
 			switch e.Type {
 			case "reading":
@@ -152,14 +141,14 @@ func (c *Collector) Run(ctx context.Context) error {
 	c.lastSent = map[string]time.Time{}
 	host, _ := os.Hostname()
 	id := "holdtemp-collect-" + host
-	o := clientOptions(c.MQTT, id, c.Log)
-	o.SetOnConnectHandler(func(cl mqtt.Client) {
-		c.Log.Info("mqtt connected", "broker", c.MQTT.Broker)
-		cl.Publish(c.MQTT.TopicPrefix+"/status/"+id, 1, true, "online")
-	})
-	cl := mqtt.NewClient(o)
-	cl.Connect()
-	defer cl.Disconnect(500)
+	status := c.MQTT.TopicPrefix + "/status/" + id
+	var cl *mqtt.Client
+	cl = newClient(c.MQTT, id, c.Log, func() { cl.Publish(status, 1, true, []byte("online")) })
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { cl.Run(runCtx); close(done) }()
+	defer func() { <-done }()
+	defer stop()
 	return ScanBLE(ctx, c.Adapter, c.Allow, func(r model.Reading) {
 		c.mu.Lock()
 		if time.Since(c.lastSent[r.SensorID]) < c.Every {
@@ -173,7 +162,8 @@ func (c *Collector) Run(ctx context.Context) error {
 			"battery_mv": r.BatteryMV, "battery_pct": r.BatteryPct, "rssi": r.RSSI, "ts": r.Time.UnixMilli(),
 		})
 		topic := c.MQTT.TopicPrefix + "/readings/" + strings.ReplaceAll(r.SensorID, ":", "")
-		cl.Publish(topic, 0, false, b)
-		c.Log.Debug("forwarded", "sensor", r.SensorID, "temp_c", r.TempC)
+		if err := cl.Publish(topic, 0, false, b); err == nil {
+			c.Log.Debug("forwarded", "sensor", r.SensorID, "temp_c", r.TempC)
+		}
 	})
 }

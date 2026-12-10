@@ -47,7 +47,7 @@ ble:
 
 mqtt:
   enabled: false
-  broker: tcp://localhost:1883
+  broker: tcp://localhost:1883   # tcp://host:1883, or ssl://host:8883 for TLS
   client_id: holdtemp
   username: ""
   password: ""

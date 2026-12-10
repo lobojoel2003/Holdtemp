@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lobojoel2003/holdtemp/drivers"
+	"github.com/lobojoel2003/holdtemp/internal/mqtt"
 
 	"github.com/lobojoel2003/holdtemp/internal/temp"
 )
@@ -298,8 +299,8 @@ func (c *Config) Validate() error {
 		}
 	}
 	if c.MQTT.Enabled {
-		if _, err := url.Parse(c.MQTT.Broker); err != nil || c.MQTT.Broker == "" {
-			add("mqtt.broker: %q is not a broker URL", c.MQTT.Broker)
+		if err := mqtt.ValidateBroker(c.MQTT.Broker); err != nil {
+			add("mqtt.broker: %v", err)
 		}
 		for i, s := range c.MQTT.Subscribe {
 			switch s.Format {
@@ -307,8 +308,8 @@ func (c *Config) Validate() error {
 			default:
 				add("mqtt.subscribe[%d].format: %q (want holdtemp, theengs, ruuvi-gateway or value)", i, s.Format)
 			}
-			if s.Topic == "" {
-				add("mqtt.subscribe[%d].topic is empty", i)
+			if err := mqtt.ValidateFilter(s.Topic); err != nil {
+				add("mqtt.subscribe[%d].topic: %v", i, err)
 			}
 			if s.Unit != "" {
 				if _, err := temp.ParseUnit(s.Unit); err != nil {

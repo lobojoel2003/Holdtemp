@@ -25,6 +25,8 @@ First public release.
   collectors, Theengs Gateway/OpenMQTTGateway, Ruuvi Gateway, ESPHome-style
   single values) and HTTP (generic JSON, Ruuvi Gateway, Ruuvi Station app).
 - **`holdtemp collect`**: forwards a second Pi's nearby sensors over MQTT.
+- A small built-in MQTT 3.1.1 client (TCP or TLS, keep-alive, last will,
+  automatic reconnection), so the hub has no third-party MQTT dependency.
 - **Alarms** per unit with an alarm delay that rides out door openings,
   hysteresis before clearing, hourly repeats until acknowledged, sensor
   offline and low battery alerts, and a morning summary.
@@ -49,8 +51,9 @@ First public release.
 - **`holdtemp demo`**: a simulated kitchen with a week of history.
 - Release tooling: GoReleaser archives for Linux (amd64, arm64, armv6, armv7),
   macOS and Windows; `.deb` and `.rpm` packages with a hardened systemd
-  service; multi-arch container images on GHCR; CI with tests on SQLite and
-  PostgreSQL, fuzzing, staticcheck, govulncheck and CodeQL.
+  service; multi-arch container images on GHCR; CI with tests on SQLite,
+  PostgreSQL and a real Mosquitto broker, fuzzing, staticcheck, govulncheck
+  and CodeQL. Builds use the latest stable Go.
 
 [Unreleased]: https://github.com/lobojoel2003/Holdtemp/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/lobojoel2003/Holdtemp/releases/tag/v0.1.0

@@ -226,8 +226,9 @@ checksums, publishes the GitHub release with notes from the changelog, and
 pushes the multi-arch image to `ghcr.io/lobojoel2003/holdtemp`.
 Every push and pull request runs [CI](.github/workflows/ci.yml): gofmt, vet,
 staticcheck, govulncheck, tests with the race detector on SQLite **and**
-PostgreSQL, fuzzing of the sensor decoders, a full snapshot build with a smoke
-test of the binary and the container, and CodeQL.
+PostgreSQL, the MQTT client against a real Mosquitto broker, fuzzing of the
+sensor decoders, a full snapshot build with a smoke test of the binary and the
+container, and CodeQL.
 
 ## Development
 

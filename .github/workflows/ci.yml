@@ -45,7 +45,7 @@ jobs:
           node scripts/check-web.mjs
 
   test:
-    name: Test (SQLite + PostgreSQL)
+    name: Test (SQLite, PostgreSQL, Mosquitto)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -58,6 +58,9 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U holdtemp"
           --health-interval 5s --health-timeout 5s --health-retries 12
+      mosquitto:
+        image: eclipse-mosquitto:1.6 # 1.6 accepts anonymous clients on all interfaces by default
+        ports: ["1883:1883"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -72,6 +75,10 @@ jobs:
         env:
           HOLDTEMP_TEST_POSTGRES: postgres://holdtemp:holdtemp@localhost:5432/holdtemp_test?sslmode=disable
         run: go test -race -count=1 -v ./internal/store/...
+      - name: MQTT client against Mosquitto
+        env:
+          HOLDTEMP_TEST_MQTT: tcp://localhost:1883
+        run: go test -race -count=1 -v -run TestRealBroker ./internal/mqtt
       - name: Fuzz the sensor decoders
         run: go test -run='^$' -fuzz=FuzzParseAndDecode -fuzztime=30s ./drivers
       - name: Coverage summary
