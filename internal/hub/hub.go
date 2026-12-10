@@ -35,19 +35,21 @@ type Hub struct {
 	log    *slog.Logger
 	now    func() time.Time
 
-	mu         sync.Mutex
-	kitchen    config.Kitchen
-	units      []*model.Unit          // active units, display order
-	unitByID   map[int64]*model.Unit  // active units
-	bySensor   map[string]*model.Unit // sensor id → active unit
-	sensors    map[string]*sensorState
-	open       map[string]*model.Alert // open alerts by key
-	pending    map[int64]time.Time     // unit → out of range since (no alarm yet)
-	recovering map[int64]time.Time     // unit → back in range since (alarm open)
-	batches    map[int64]*model.Batch  // active cooling batches
-	lastCheck  map[int64]*model.Check  // newest check per unit
-	dueSent    map[int64]time.Time     // unit → when a check-due nudge was sent
-	lastPrune  time.Time
+	mu          sync.Mutex
+	kitchen     config.Kitchen
+	units       []*model.Unit          // active units, display order
+	unitByID    map[int64]*model.Unit  // active units
+	bySensor    map[string]*model.Unit // sensor id → active unit
+	sensors     map[string]*sensorState
+	open        map[string]*model.Alert // open alerts by key
+	pending     map[int64]time.Time     // unit → out of range since (no alarm yet)
+	pendingPeak map[int64]float64       // unit → worst reading while pending
+	recovering  map[int64]time.Time     // unit → back in range since (alarm open)
+	batches     map[int64]*model.Batch  // active cooling batches
+	armed       map[int64]bool          // probe-linked batch has read above its next target
+	lastCheck   map[int64]*model.Check  // newest check per unit
+	dueSent     map[int64]time.Time     // unit → when a check-due nudge was sent
+	lastPrune   time.Time
 }
 
 type sensorState struct {
@@ -78,19 +80,21 @@ func New(ctx context.Context, o Options) (*Hub, error) {
 		o.Notifier = nopNotifier{}
 	}
 	h := &Hub{
-		cfg:        o.Config,
-		store:      o.Store,
-		notify:     o.Notifier,
-		bus:        NewBus(),
-		log:        o.Logger,
-		now:        o.Now,
-		kitchen:    o.Config.Kitchen,
-		sensors:    map[string]*sensorState{},
-		open:       map[string]*model.Alert{},
-		pending:    map[int64]time.Time{},
-		recovering: map[int64]time.Time{},
-		batches:    map[int64]*model.Batch{},
-		dueSent:    map[int64]time.Time{},
+		cfg:         o.Config,
+		store:       o.Store,
+		notify:      o.Notifier,
+		bus:         NewBus(),
+		log:         o.Logger,
+		now:         o.Now,
+		kitchen:     o.Config.Kitchen,
+		sensors:     map[string]*sensorState{},
+		open:        map[string]*model.Alert{},
+		pending:     map[int64]time.Time{},
+		pendingPeak: map[int64]float64{},
+		armed:       map[int64]bool{},
+		recovering:  map[int64]time.Time{},
+		batches:     map[int64]*model.Batch{},
+		dueSent:     map[int64]time.Time{},
 	}
 	if err := h.loadSettings(ctx); err != nil {
 		return nil, fmt.Errorf("settings: %w", err)
@@ -121,6 +125,9 @@ func New(ctx context.Context, o Options) (*Hub, error) {
 	}
 	for _, b := range batches {
 		h.batches[b.ID] = b
+		if s, ok := nextStage(b); ok && b.SensorID != "" && b.LastTempC != nil && *b.LastTempC > s.TargetC {
+			h.armed[b.ID] = true
+		}
 	}
 	if h.lastCheck, err = h.store.LastChecks(ctx); err != nil {
 		return nil, err
@@ -180,15 +187,24 @@ func (h *Hub) Tick(ctx context.Context) {
 	h.prune(ctx, now)
 }
 
+// maxClockSkew is how far a reading's own timestamp may be from the hub's
+// clock. Devices without a real-time clock (a Pi that hasn't synced, an
+// ESP32 counting from boot) would otherwise date readings wrongly and make
+// sensors look offline.
+const maxClockSkew = 5 * time.Minute
+
 // Ingest takes one reading from any source.
 func (h *Hub) Ingest(ctx context.Context, r model.Reading) {
-	if r.SensorID == "" || math.IsNaN(r.TempC) || math.IsInf(r.TempC, 0) || r.TempC < -100 || r.TempC > 300 {
+	// A reading must be processed whole even if its HTTP client hangs up.
+	ctx = context.WithoutCancel(ctx)
+	if r.SensorID == "" || len(r.SensorID) > 128 || math.IsNaN(r.TempC) || math.IsInf(r.TempC, 0) || r.TempC < -100 || r.TempC > 300 {
 		return
 	}
 	now := h.now()
-	if r.Time.IsZero() || r.Time.After(now.Add(time.Minute)) {
+	if r.Time.IsZero() || r.Time.Sub(now) > time.Minute || now.Sub(r.Time) > maxClockSkew {
 		r.Time = now
 	}
+	sanitize(&r)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -210,17 +226,17 @@ func (h *Hub) Ingest(ctx context.Context, r model.Reading) {
 	}
 	st.rec.Source, st.rec.BatteryMV, st.rec.BatteryPct, st.rec.RSSI = r.Source, r.BatteryMV, r.BatteryPct, r.RSSI
 
+	// A sensor assigned to a unit is always watched, even if it was once
+	// marked ignored.
 	u := h.bySensor[r.SensorID]
-	if st.rec.Ignored {
-		u = nil
-	}
+	ignored := st.rec.Ignored && u == nil
 	if isNew || r.Time.Sub(st.lastStored) >= h.cfg.Sensors.StoreEvery {
 		st.lastStored = r.Time
 		rec := st.rec
 		if err := h.store.SaveSensorSeen(ctx, &rec); err != nil {
 			h.log.Error("saving sensor", "err", err)
 		}
-		if !st.rec.Ignored {
+		if !ignored {
 			var unitID *int64
 			if u != nil {
 				unitID = &u.ID
@@ -233,7 +249,7 @@ func (h *Hub) Ingest(ctx context.Context, r model.Reading) {
 			h.bus.Publish(Event{Type: "sensor", Data: st.rec})
 		}
 	}
-	if st.rec.Ignored {
+	if ignored {
 		return
 	}
 	if u != nil {
@@ -258,6 +274,23 @@ func (h *Hub) Ingest(ctx context.Context, r model.Reading) {
 			ev.UnitID, ev.UnitSlug, ev.State = &u.ID, u.Slug, h.unitStateLocked(u, now)
 		}
 		h.bus.Publish(Event{Type: "reading", Data: ev})
+	}
+}
+
+// sanitize drops values that no sensor can report, so a garbled payload
+// can't break storage (PostgreSQL integers are 32-bit).
+func sanitize(r *model.Reading) {
+	if r.BatteryMV < 0 || r.BatteryMV > 10000 {
+		r.BatteryMV = 0
+	}
+	if r.BatteryPct < 0 || r.BatteryPct > 100 {
+		r.BatteryPct = 0
+	}
+	if r.RSSI < -200 || r.RSSI > 50 {
+		r.RSSI = 0
+	}
+	if r.Humidity != nil && (math.IsNaN(*r.Humidity) || *r.Humidity < 0 || *r.Humidity > 100) {
+		r.Humidity = nil
 	}
 }
 

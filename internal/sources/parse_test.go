@@ -153,3 +153,16 @@ func TestSimulator(t *testing.T) {
 		t.Fatal("not repeatable")
 	}
 }
+
+func TestNonFiniteNumbersRejected(t *testing.T) {
+	r, err := ParseJSON([]byte(`{"id":"x","temp_c":1,"ts":"Infinity","battery_mv":"NaN"}`), "", "http", temp.C, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Time.Equal(now) || r.BatteryMV != 0 {
+		t.Fatalf("time %v battery %d", r.Time, r.BatteryMV)
+	}
+	if _, err := ParseJSON([]byte(`{"id":"x","temp_c":"-Infinity"}`), "", "http", temp.C, now); err == nil {
+		t.Fatal("infinite temperature accepted")
+	}
+}

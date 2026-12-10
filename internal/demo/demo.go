@@ -169,7 +169,7 @@ func Seed(ctx context.Context, st *store.Store, now time.Time) error {
 		acked := notified.Add(9 * time.Minute)
 		if err := st.InsertAlert(ctx, &model.Alert{UnitID: &walk.ID, Kind: model.AlertHigh, Severity: model.SevCritical, StartedAt: aStart, ResolvedAt: &aEnd,
 			AckedAt: &acked, AckedBy: "RM", PeakC: f(peakC), LastNotifiedAt: &notified, NotifyCount: 1, Action: "service",
-			Detail: "Evaporator iced over. Manual defrost; food probed at 40°F, kept. Tech booked."}); err != nil {
+			Note: "Evaporator iced over. Manual defrost; food probed at 40°F, kept. Tech booked."}); err != nil {
 			return err
 		}
 	}

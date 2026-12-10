@@ -145,3 +145,41 @@ func writeFile(t *testing.T, p, s string) {
 		t.Fatal(err)
 	}
 }
+
+func TestCheckColumnsFollowTheWallClockOnDSTDays(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "sqlite", filepath.Join(t.TempDir(), "dst.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	loc, _ := time.LoadLocation("America/New_York")
+	day := time.Date(2026, 3, 8, 0, 0, 0, 0, loc) // clocks spring forward at 2 AM
+	u := &model.Unit{Slug: "w", Name: "W", Kind: model.KindCooler, SensorID: "S", MaxC: f(5)}
+	st.CreateUnit(ctx, u, day)
+	var rs []model.Reading
+	for m := 0; m < 23*60; m += 10 {
+		at := day.Add(time.Duration(m) * time.Minute)
+		rs = append(rs, model.Reading{SensorID: "S", Time: at, TempC: float64(at.Hour())}) // temperature = local hour
+	}
+	st.InsertReadings(ctx, &u.ID, rs)
+	r, err := Build(ctx, st, Options{From: day, To: day.AddDate(0, 0, 1), Lang: "en", Unit: temp.C, Loc: loc, CheckTimes: []string{"08:00"}, Now: day})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Units[0].Days[0].At[0].Text; got != "8°C" {
+		t.Fatalf("08:00 column shows the reading for %s", got)
+	}
+}
+
+func TestOldReportsLeaveOutTodaysBatches(t *testing.T) {
+	st, day := seed(t)
+	ctx := context.Background()
+	st.InsertBatch(ctx, &model.Batch{Item: "Soup", Profile: model.ProfileCooked, StartedAt: day.AddDate(0, 0, 5), StartTempC: 60, Status: model.BatchActive})
+	r, _ := Build(ctx, st, Options{From: day, To: day.AddDate(0, 0, 1), Lang: "en", Unit: temp.F, Loc: time.UTC, Now: day.AddDate(0, 0, 5)})
+	for _, c := range r.Cooling {
+		if c.Item == "Soup" {
+			t.Fatal("a batch from another week is in the report")
+		}
+	}
+}

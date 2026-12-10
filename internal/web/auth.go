@@ -48,11 +48,25 @@ func (s *Server) role(r *http.Request) int {
 	return base
 }
 
+// sign makes a session cookie. The MAC also covers the PIN that grants the
+// role, so changing a PIN signs out every device that used the old one.
 func (s *Server) sign(role int, exp time.Time) string {
 	payload := fmt.Sprintf("%d.%d", role, exp.Unix())
 	m := hmac.New(sha256.New, s.secret)
 	m.Write([]byte(payload))
+	m.Write([]byte{0})
+	m.Write([]byte(s.pinFor(role)))
 	return payload + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func (s *Server) pinFor(role int) string {
+	switch role {
+	case RoleAdmin:
+		return s.cfg.Auth.AdminPIN
+	case RoleStaff:
+		return s.cfg.Auth.StaffPIN
+	}
+	return ""
 }
 
 func (s *Server) verify(v string) (int, bool) {
@@ -65,13 +79,12 @@ func (s *Server) verify(v string) (int, bool) {
 	if err1 != nil || err2 != nil || time.Now().Unix() > exp {
 		return 0, false
 	}
+	if role != RoleStaff && role != RoleAdmin || s.pinFor(role) == "" {
+		return 0, false // that PIN no longer exists
+	}
 	want := s.sign(role, time.Unix(exp, 0))
 	if subtle.ConstantTimeCompare([]byte(want), []byte(v)) != 1 {
 		return 0, false
-	}
-	// A PIN that was removed from the config no longer grants its role.
-	if role == RoleAdmin && s.cfg.Auth.AdminPIN == "" && s.cfg.Auth.StaffPIN != "" {
-		role = RoleStaff
 	}
 	return role, true
 }

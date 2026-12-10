@@ -300,16 +300,25 @@ func TestPINs(t *testing.T) {
 
 func TestSessionTampering(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) { c.Auth.StaffPIN = "1234" })
-	s := &Server{cfg: e.hub.Config(), secret: []byte("k")}
-	v := s.sign(RoleAdmin, time.Now().Add(time.Hour))
-	if r, ok := s.verify(v); !ok || r != RoleStaff { // admin PIN not configured → downgraded
+	cfg := *e.hub.Config()
+	s := &Server{cfg: &cfg, secret: []byte("k")}
+	staff := s.sign(RoleStaff, time.Now().Add(time.Hour))
+	if r, ok := s.verify(staff); !ok || r != RoleStaff {
 		t.Fatalf("verify %d %v", r, ok)
 	}
-	if _, ok := s.verify(strings.Replace(v, "2.", "1.", 1) + "x"); ok {
+	if _, ok := s.verify(s.sign(RoleAdmin, time.Now().Add(time.Hour))); ok {
+		t.Fatal("admin cookie accepted with no admin PIN configured")
+	}
+	if _, ok := s.verify(strings.Replace(staff, "1.", "2.", 1)); ok {
 		t.Fatal("tampered cookie accepted")
 	}
 	if _, ok := s.verify(s.sign(RoleStaff, time.Now().Add(-time.Minute))); ok {
 		t.Fatal("expired cookie accepted")
+	}
+	// Changing the PIN signs everyone out.
+	cfg.Auth.StaffPIN = "5678"
+	if _, ok := s.verify(staff); ok {
+		t.Fatal("session survived a PIN change")
 	}
 }
 

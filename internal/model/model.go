@@ -240,7 +240,8 @@ type Alert struct {
 	LastNotifiedAt *time.Time `json:"-"`
 	NotifyCount    int        `json:"notify_count"`
 	Action         string     `json:"action"`
-	Detail         string     `json:"detail"`
+	Detail         string     `json:"detail"` // item, sensor or reason, set by the hub
+	Note           string     `json:"note"`   // what staff wrote when acknowledging
 }
 
 // Open reports whether the alert is unresolved.

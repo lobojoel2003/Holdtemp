@@ -46,6 +46,16 @@ func (h *Hub) seedUnits(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	existingUnits, err := h.store.ListUnits(ctx, false)
+	if err != nil {
+		return err
+	}
+	sensorOwner := map[string]string{} // sensor id → unit slug
+	for _, u := range existingUnits {
+		if u.SensorID != "" {
+			sensorOwner[u.SensorID] = u.Slug
+		}
+	}
 	for i, cu := range h.cfg.Units {
 		sum := sha256.Sum256([]byte(fmt.Sprintf("%+v", cu)))
 		hash := hex.EncodeToString(sum[:8])
@@ -81,6 +91,16 @@ func (h *Hub) seedUnits(ctx context.Context) error {
 		u, err := in.build(existing)
 		if err != nil {
 			return fmt.Errorf("unit %q: %w", cu.Slug, err)
+		}
+		if owner, ok := sensorOwner[u.SensorID]; ok && u.SensorID != "" && owner != u.Slug {
+			h.log.Error("sensor already used by another unit; seeding without it", "unit", u.Slug, "sensor", u.SensorID, "used_by", owner)
+			u.SensorID = ""
+		}
+		if existing != nil && existing.SensorID != "" && sensorOwner[existing.SensorID] == existing.Slug {
+			delete(sensorOwner, existing.SensorID)
+		}
+		if u.SensorID != "" {
+			sensorOwner[u.SensorID] = u.Slug
 		}
 		now := h.now()
 		if existing == nil {
@@ -147,8 +167,10 @@ func (in UnitInput) build(existing *model.Unit) (*model.Unit, error) {
 		return nil, invalid("alarm delay must be between 0 and 24 hours")
 	case u.CheckEvery != 0 && (u.CheckEvery < 15*60 || u.CheckEvery > 24*3600):
 		return nil, invalid("check reminders must be every 15 minutes to 24 hours, or off")
-	case len(u.SensorID) > 64:
+	case len(u.SensorID) > 128:
 		return nil, invalid("sensor id is too long")
+	case u.Position < 0 || u.Position > 10000:
+		return nil, invalid("position must be between 0 and 10000")
 	}
 	return u, nil
 }
@@ -254,6 +276,7 @@ func (h *Hub) CreateUnit(ctx context.Context, in UnitInput) (*model.Unit, error)
 	if err := h.store.CreateUnit(ctx, u, h.now()); err != nil {
 		return nil, err
 	}
+	h.watchSensor(ctx, u.SensorID)
 	return u, h.unitsChanged(ctx)
 }
 
@@ -281,8 +304,9 @@ func (h *Hub) UpdateUnit(ctx context.Context, id int64, in UnitInput) (*model.Un
 	if err := h.store.UpdateUnit(ctx, u, now); err != nil {
 		return nil, err
 	}
+	h.watchSensor(ctx, u.SensorID)
 	if u.SensorID != existing.SensorID || !sameLimit(u.MinC, existing.MinC) || !sameLimit(u.MaxC, existing.MaxC) {
-		h.resetUnitState(ctx, id, now, u.SensorID != existing.SensorID)
+		h.resetUnitState(ctx, u, now, u.SensorID != existing.SensorID)
 	}
 	return u, h.unitsChanged(ctx)
 }
@@ -292,21 +316,45 @@ func sameLimit(a, b *float64) bool {
 }
 
 // resetUnitState clears alarm state that no longer applies after an edit.
-func (h *Hub) resetUnitState(ctx context.Context, id int64, now time.Time, sensorChanged bool) {
-	delete(h.pending, id)
-	delete(h.recovering, id)
-	kinds := []string{model.AlertHigh}
-	if sensorChanged {
-		kinds = append(kinds, model.AlertOffline, model.AlertBattery)
-	}
-	for _, k := range kinds {
-		if a := h.open[unitKey(id, k)]; a != nil {
+// A temperature alarm stays open when the sensor is unchanged and its
+// latest reading is still out of range under the new limits.
+func (h *Hub) resetUnitState(ctx context.Context, u *model.Unit, now time.Time, sensorChanged bool) {
+	h.clearPending(u.ID)
+	delete(h.recovering, u.ID)
+	if a := h.open[unitKey(u.ID, model.AlertHigh)]; a != nil {
+		still := false
+		if st := h.sensors[u.SensorID]; !sensorChanged && !u.Archived && st != nil && st.live != nil {
+			out, kind := u.Excursion(st.live.TempC)
+			still = out && kind == a.Kind
+		}
+		if !still {
 			if a.Detail == "" {
 				a.Detail = "unit settings changed"
 			}
 			h.resolve(ctx, a, now)
 		}
 	}
+	if sensorChanged {
+		for _, k := range []string{model.AlertOffline, model.AlertBattery} {
+			if a := h.open[unitKey(u.ID, k)]; a != nil {
+				a.Detail = "sensor changed"
+				h.resolve(ctx, a, now)
+			}
+		}
+	}
+}
+
+// watchSensor makes sure a sensor assigned to a unit is not ignored.
+func (h *Hub) watchSensor(ctx context.Context, id string) {
+	st := h.sensors[id]
+	if id == "" || st == nil || !st.rec.Ignored {
+		return
+	}
+	if err := h.store.UpdateSensorSettings(ctx, id, st.rec.Label, st.rec.OffsetC, false); err != nil {
+		h.log.Error("un-ignoring sensor", "sensor", id, "err", err)
+		return
+	}
+	st.rec.Ignored = false
 }
 
 // ArchiveUnit hides a unit; its history stays in reports.
@@ -323,7 +371,7 @@ func (h *Hub) ArchiveUnit(ctx context.Context, id int64) error {
 	if err := h.store.UpdateUnit(ctx, u, now); err != nil {
 		return err
 	}
-	h.resetUnitState(ctx, id, now, true)
+	h.resetUnitState(ctx, u, now, true)
 	return h.unitsChanged(ctx)
 }
 
@@ -468,6 +516,9 @@ func (h *Hub) UpdateSensor(ctx context.Context, id, label string, offsetC float6
 	st := h.sensors[id]
 	if st == nil {
 		return nil, ErrNotFound
+	}
+	if u := h.bySensor[id]; ignored && u != nil {
+		return nil, invalid("sensor %s is assigned to %q; remove it from the unit before ignoring it", id, u.Name)
 	}
 	if err := h.store.UpdateSensorSettings(ctx, id, label, offsetC, ignored); err != nil {
 		return nil, err

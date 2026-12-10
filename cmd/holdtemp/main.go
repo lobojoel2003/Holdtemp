@@ -459,11 +459,10 @@ func cmdReport(args []string) error {
 		return err
 	}
 	defer st.Close()
-	h, err := hub.New(ctx, hub.Options{Config: cfg, Store: st, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	k, err := hub.LoadKitchen(ctx, st, cfg.Kitchen) // read only: a hub may be running
 	if err != nil {
 		return err
 	}
-	k := h.Kitchen()
 	loc := k.Location()
 	now := time.Now().In(loc)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)

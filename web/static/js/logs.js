@@ -38,7 +38,7 @@ export function logsView(root) {
         h('strong', alertTitle(a, a.unit_id ? unitName(a.unit_id) : a.detail, a.detail)),
         h('span.muted', fmtDateTime(a.started_at) + ' – ' + (a.resolved_at ? fmtDateTime(a.resolved_at) + ' (' + fmtDur(new Date(a.resolved_at) - new Date(a.started_at)) + ')' : t('logs.ongoing'))),
         a.peak_c != null && a.kind !== 'battery' ? h('span', t('alert.peak', { temp: fmtTemp(a.peak_c) })) : null,
-        a.action || a.acked_by ? h('span', [actionLabel(a.action), a.acked_by].filter(Boolean).join(' · ')) : null))) : h('p.muted', t('logs.noAlerts')));
+        a.action || a.acked_by || a.note ? h('span', [actionLabel(a.action), a.note, a.acked_by].filter(Boolean).join(' · ')) : null))) : h('p.muted', t('logs.noAlerts')));
     } catch (e) { clear(history, h('p.form-error', errorText(e))); }
   };
   from.onchange = to.onchange = loadHistory;

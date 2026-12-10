@@ -91,7 +91,7 @@ func (o object) num(keys ...string) (float64, bool) {
 		}
 		var s string
 		if json.Unmarshal(v, &s) == nil {
-			if n, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
+			if n, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
 				return n, true
 			}
 		}

@@ -188,7 +188,7 @@ export function unitDetail(u) {
     clear(history,
       h('h3', t('detail.alerts')),
       as.length ? h('ul.plain', as.map((a) => h('li', h('strong', alertTitle(a, u.name)), ' · ', fmtDateTime(a.started_at),
-        a.resolved_at ? ' – ' + fmtClock(a.resolved_at) : ' · ' + t('logs.ongoing'), a.action ? ' · ' + actionLabel(a.action) : '', a.acked_by ? ' · ' + a.acked_by : ''))) : h('p.muted', t('detail.none')),
+        a.resolved_at ? ' – ' + fmtClock(a.resolved_at) : ' · ' + t('logs.ongoing'), a.action ? ' · ' + actionLabel(a.action) : '', a.note ? ' · ' + a.note : '', a.acked_by ? ' · ' + a.acked_by : ''))) : h('p.muted', t('detail.none')),
       h('h3', t('detail.checks')),
       cs.length ? h('ul.plain', cs.map((c) => h('li', h('span.' + (c.ok ? 'ok-text' : 'bad-text'), fmtTemp(c.temp_c)), ' · ', fmtDateTime(c.ts), ' · ', c.staff || '—', c.action ? ' · ' + actionLabel(c.action) : ''))) : h('p.muted', t('detail.none')));
   }).catch(() => {});

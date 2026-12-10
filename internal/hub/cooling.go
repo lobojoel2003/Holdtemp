@@ -66,7 +66,7 @@ func nextStage(b *model.Batch) (Stage, bool) {
 // applyCoolingTemp records stages reached by a temperature. It reports
 // whether the batch passed.
 func applyCoolingTemp(b *model.Batch, t float64, at time.Time) bool {
-	if b.Status != model.BatchActive {
+	if b.Status != model.BatchActive || at.Before(b.StartedAt) {
 		return false
 	}
 	for _, s := range Stages(b.Profile) {
@@ -125,6 +125,12 @@ func (h *Hub) StartCooling(ctx context.Context, in CoolingStart) (*model.Batch, 
 	if in.TempC == nil || math.IsNaN(*in.TempC) || *in.TempC < -50 || *in.TempC > 120 {
 		return nil, invalid("a starting temperature is required")
 	}
+	// A batch must start above its first target, or it would "pass" at
+	// once (for example a probe still sitting in the walk-in).
+	if first := Stages(in.Profile)[0]; *in.TempC <= first.TargetC+1e-9 {
+		return nil, invalid("the food is already at or below %s (%s): start the cooling log while it is hotter than that",
+			temp.Format(first.TargetC, temp.F), temp.Format(first.TargetC, temp.C))
+	}
 	b := &model.Batch{Item: in.Item, Profile: in.Profile, StartedAt: now, StartTempC: *in.TempC, SensorID: in.SensorID, Staff: in.Staff, Status: model.BatchActive, Note: strings.TrimSpace(in.Note)}
 	if err := h.store.InsertBatch(ctx, b); err != nil {
 		return nil, err
@@ -133,9 +139,11 @@ func (h *Hub) StartCooling(ctx context.Context, in CoolingStart) (*model.Batch, 
 		return nil, err
 	}
 	h.batches[b.ID] = b
+	h.armed[b.ID] = source == "sensor"
 	h.log.Info("cooling started", "batch", b.ID, "item", b.Item, "profile", b.Profile)
 	h.publishBatch(b)
-	return b, nil
+	c := *b
+	return &c, nil
 }
 
 func (h *Hub) addCoolingPoint(ctx context.Context, b *model.Batch, t float64, at time.Time, staff, source string) error {
@@ -153,6 +161,7 @@ func (h *Hub) addCoolingPoint(ctx context.Context, b *model.Batch, t float64, at
 
 func (h *Hub) batchPassed(ctx context.Context, b *model.Batch) {
 	delete(h.batches, b.ID)
+	delete(h.armed, b.ID)
 	h.log.Info("cooling passed", "batch", b.ID, "item", b.Item)
 	h.send(notify.Message{Event: model.SevInfo, Title: "cooling.passed.title", Body: "cooling.passed.body", Args: i18n.Args{
 		"item": b.Item, "target": i18n.Temp(temp.CoolStage2C), "duration": b.EndedAt.Sub(b.StartedAt), "start": b.StartedAt,
@@ -181,13 +190,25 @@ func (h *Hub) LogCoolingTemp(ctx context.Context, id int64, t float64, staff str
 		return nil, err
 	}
 	h.publishBatch(b)
-	return b, nil
+	c := *b
+	return &c, nil
 }
 
 // coolingSensorReading feeds a linked probe into a batch, logging a point
-// every five minutes and whenever a stage is reached.
+// every five minutes and whenever a stage is reached. Until the probe has
+// read above the next target (it is in the food, not still in a cooler),
+// its readings are not used.
 func (h *Hub) coolingSensorReading(ctx context.Context, b *model.Batch, r *model.Reading) {
+	if r.Time.Before(b.StartedAt) {
+		return
+	}
 	next, ok := nextStage(b)
+	if ok && !h.armed[b.ID] {
+		if r.TempC <= next.TargetC {
+			return
+		}
+		h.armed[b.ID] = true
+	}
 	crossing := ok && r.TempC <= next.TargetC
 	if !crossing && b.LastTempAt != nil && r.Time.Sub(*b.LastTempAt) < 5*time.Minute {
 		return
@@ -212,6 +233,7 @@ func (h *Hub) coolingTick(ctx context.Context, now time.Time) {
 			b.Status, b.FailStage = model.BatchFailed, s.N
 			b.EndedAt = &deadline
 			delete(h.batches, b.ID)
+			delete(h.armed, b.ID)
 			if err := h.store.UpdateBatch(ctx, b); err != nil {
 				h.log.Error("saving batch", "err", err)
 			}
@@ -294,6 +316,9 @@ func (h *Hub) ResolveCooling(ctx context.Context, id int64, action, staff, note 
 		}
 	}
 	now := h.now()
+	if b.Action != "" {
+		return nil, nil, invalid("this batch was already resolved (%s)", b.Action)
+	}
 	switch action {
 	case ActionDiscard:
 		if b.Status == model.BatchPassed {
@@ -303,10 +328,15 @@ func (h *Hub) ResolveCooling(ctx context.Context, id int64, action, staff, note 
 			b.Status = model.BatchDiscarded
 			b.EndedAt = &now
 			delete(h.batches, b.ID)
+			delete(h.armed, b.ID)
 		}
 	case ActionReheatRestart:
 		if b.Status != model.BatchFailed || b.FailStage != 1 {
 			return nil, nil, invalid("reheating is only allowed after missing the 2-hour stage; food that missed the 6-hour stage must be discarded")
+		}
+		if reheatTempC != nil && *reheatTempC < temp.ReheatMinC-1e-9 {
+			return nil, nil, invalid("reheat to at least %s (%s) before cooling again",
+				temp.Format(temp.ReheatMinC, temp.F), temp.Format(temp.ReheatMinC, temp.C))
 		}
 	default:
 		return nil, nil, invalid("action must be %q or %q", ActionReheatRestart, ActionDiscard)
@@ -326,8 +356,9 @@ func (h *Hub) ResolveCooling(ctx context.Context, id int64, action, staff, note 
 		h.resolve(ctx, a, now)
 	}
 	h.publishBatch(b)
+	old := *b
 	if action != ActionReheatRestart {
-		return b, nil, nil
+		return &old, nil, nil
 	}
 	t := temp.ReheatMinC
 	if reheatTempC != nil {
@@ -335,14 +366,16 @@ func (h *Hub) ResolveCooling(ctx context.Context, id int64, action, staff, note 
 	}
 	nb := &model.Batch{Item: b.Item, Profile: b.Profile, StartedAt: now, StartTempC: t, SensorID: b.SensorID, Staff: staff, Status: model.BatchActive, Note: "Restarted after reheating (batch #" + strconv.FormatInt(b.ID, 10) + ")"}
 	if err := h.store.InsertBatch(ctx, nb); err != nil {
-		return b, nil, err
+		return &old, nil, err
 	}
 	if err := h.addCoolingPoint(ctx, nb, t, now, staff, "manual"); err != nil {
-		return b, nil, err
+		return &old, nil, err
 	}
 	h.batches[nb.ID] = nb
+	h.armed[nb.ID] = false
 	h.publishBatch(nb)
-	return b, nb, nil
+	restarted := *nb
+	return &old, &restarted, nil
 }
 
 // BatchView is a batch with its deadlines worked out, for the app.

@@ -16,6 +16,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/lobojoel2003/holdtemp/drivers"
+
 	"github.com/lobojoel2003/holdtemp/internal/temp"
 )
 
@@ -356,7 +358,15 @@ func (c *Config) Validate() error {
 		}
 	}
 	slugs := map[string]bool{}
+	sensors := map[string]string{}
 	for i, u := range c.Units {
+		if u.Sensor != "" {
+			id := drivers.NormalizeMAC(u.Sensor)
+			if other, ok := sensors[id]; ok {
+				add("units[%d]: sensor %s is already used by unit %q", i, u.Sensor, other)
+			}
+			sensors[id] = u.Slug
+		}
 		if u.Slug == "" || u.Name == "" {
 			add("units[%d]: slug and name are required", i)
 		}

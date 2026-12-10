@@ -151,6 +151,8 @@ function startWizard() {
         const c = kp.valueC();
         if (!item.value.trim()) { err.textContent = t('cooling.needItem'); item.focus(); return; }
         if (c == null && !probe.value) { err.textContent = t('checks.needTemp'); return; }
+        const first = profile === 'cooked' ? LIMITS.stage1 : LIMITS.cold;
+        if (c != null && c <= first) { err.textContent = t('cooling.tooCold', { target: fmtTemp(first, { digits: 0 }) }); return; }
         if (!staff()) { err.textContent = t('checks.needStaff'); return; }
         try {
           await api('POST', 'cooling', { item: item.value.trim(), profile, temp_c: c, sensor_id: probe.value, staff: staff() });

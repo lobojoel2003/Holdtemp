@@ -229,7 +229,8 @@ CREATE TABLE alerts (
   last_notified_at BIGINT,
   notify_count INTEGER NOT NULL DEFAULT 0,
   action TEXT NOT NULL DEFAULT '',
-  detail TEXT NOT NULL DEFAULT ''
+  detail TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX alerts_started ON alerts (started_at);
 CREATE INDEX alerts_open ON alerts (resolved_at);

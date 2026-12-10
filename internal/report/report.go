@@ -223,7 +223,7 @@ func Build(ctx context.Context, st *store.Store, o Options) (*Report, error) {
 			}
 			row := UnitDay{Date: fm.Date(day)}
 			for _, m := range checkMins {
-				at := day.Add(time.Duration(m) * time.Minute)
+				at := time.Date(day.Year(), day.Month(), day.Day(), m/60, m%60, 0, 0, o.Loc) // wall clock, also on DST days
 				rd := closest(dr, at, 15*time.Minute)
 				if rd == nil {
 					row.At = append(row.At, Cell{Text: "—"})
@@ -356,9 +356,7 @@ func Build(ctx context.Context, st *store.Store, o Options) (*Report, error) {
 			row.To, row.Ongoing = T("report.ongoing", nil), true
 			row.Duration = fm.Duration(o.Now.Sub(a.StartedAt))
 		}
-		if a.BatchID == nil && a.Detail != "" && a.Kind != model.AlertOffline && a.Kind != model.AlertBattery {
-			row.Note = a.Detail
-		}
+		row.Note = a.Note
 		if a.Kind == model.AlertHigh || a.Kind == model.AlertLow || a.Kind == model.AlertCooling {
 			r.Stats.Excursions++
 		}

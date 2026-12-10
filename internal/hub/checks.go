@@ -13,6 +13,7 @@ import (
 	"github.com/lobojoel2003/holdtemp/internal/i18n"
 	"github.com/lobojoel2003/holdtemp/internal/model"
 	"github.com/lobojoel2003/holdtemp/internal/notify"
+	"github.com/lobojoel2003/holdtemp/internal/store"
 	"github.com/lobojoel2003/holdtemp/internal/temp"
 )
 
@@ -175,6 +176,22 @@ func (h *Hub) loadSettings(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// LoadKitchen returns the kitchen settings as the hub would use them
+// (configuration plus edits made in the app) without starting a hub.
+func LoadKitchen(ctx context.Context, st *store.Store, k config.Kitchen) (config.Kitchen, error) {
+	m, err := st.Settings(ctx)
+	if err != nil {
+		return k, err
+	}
+	if v, ok := m["kitchen"]; ok {
+		var s Settings
+		if err := json.Unmarshal([]byte(v), &s); err == nil {
+			k.Name, k.TempUnit, k.Language, k.Hours, k.Staff = s.Name, s.TempUnit, s.Language, s.Hours, s.Staff
+		}
+	}
+	return k, nil
 }
 
 func (h *Hub) applySettings(s Settings) {

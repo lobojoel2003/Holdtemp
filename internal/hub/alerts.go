@@ -33,26 +33,44 @@ func alertKey(a *model.Alert) string {
 	return fmt.Sprintf("a%d", a.ID)
 }
 
+// saveAlert stores an alert. An alert whose first insert failed (ID 0)
+// is inserted again at its next change, so a passing database error never
+// leaves an alarm that can't be acknowledged.
+func (h *Hub) saveAlert(ctx context.Context, a *model.Alert) error {
+	var err error
+	if a.ID == 0 {
+		err = h.store.InsertAlert(ctx, a)
+	} else {
+		err = h.store.UpdateAlert(ctx, a)
+	}
+	if err != nil {
+		h.log.Error("saving alert", "kind", a.Kind, "err", err)
+	}
+	return err
+}
+
+// publishAlert sends a copy: the hub keeps changing the original under h.mu.
+func (h *Hub) publishAlert(a *model.Alert) {
+	c := *a
+	h.bus.Publish(Event{Type: "alert", Data: &c})
+}
+
 func (h *Hub) openAlert(ctx context.Context, a *model.Alert) {
 	now := h.now()
 	a.LastNotifiedAt = &now
 	a.NotifyCount = 1
-	if err := h.store.InsertAlert(ctx, a); err != nil {
-		h.log.Error("saving alert", "err", err)
-	}
+	h.saveAlert(ctx, a)
 	h.open[alertKey(a)] = a
 	h.log.Warn("alert opened", "kind", a.Kind, "severity", a.Severity, "unit", a.UnitID, "batch", a.BatchID)
-	h.bus.Publish(Event{Type: "alert", Data: a})
+	h.publishAlert(a)
 }
 
 func (h *Hub) resolve(ctx context.Context, a *model.Alert, at time.Time) {
 	a.ResolvedAt = &at
-	if err := h.store.UpdateAlert(ctx, a); err != nil {
-		h.log.Error("saving alert", "err", err)
-	}
+	h.saveAlert(ctx, a)
 	delete(h.open, alertKey(a))
 	h.log.Info("alert resolved", "kind", a.Kind, "unit", a.UnitID, "batch", a.BatchID)
-	h.bus.Publish(Event{Type: "alert", Data: a})
+	h.publishAlert(a)
 }
 
 // evaluateUnit applies the alarm delay and hysteresis to one reading.
@@ -63,12 +81,10 @@ func (h *Hub) evaluateUnit(ctx context.Context, u *model.Unit, r *model.Reading)
 	if out {
 		delete(h.recovering, u.ID)
 		if a != nil {
-			if a.PeakC == nil || (a.Kind == model.AlertHigh && r.TempC > *a.PeakC) || (a.Kind == model.AlertLow && r.TempC < *a.PeakC) {
+			if a.PeakC == nil || worse(a.Kind, r.TempC, *a.PeakC) {
 				p := r.TempC
 				a.PeakC = &p
-				if err := h.store.UpdateAlert(ctx, a); err != nil {
-					h.log.Error("saving alert", "err", err)
-				}
+				h.saveAlert(ctx, a)
 			}
 			return
 		}
@@ -76,18 +92,21 @@ func (h *Hub) evaluateUnit(ctx context.Context, u *model.Unit, r *model.Reading)
 		if !ok {
 			start = r.Time
 			h.pending[u.ID] = start
+			h.pendingPeak[u.ID] = r.TempC
+		} else if worse(kind, r.TempC, h.pendingPeak[u.ID]) {
+			h.pendingPeak[u.ID] = r.TempC
 		}
 		if r.Time.Sub(start) < time.Duration(u.AlertDelay)*time.Second {
 			return
 		}
-		delete(h.pending, u.ID)
-		peak := r.TempC
+		peak := h.pendingPeak[u.ID]
+		h.clearPending(u.ID)
 		a = &model.Alert{UnitID: &u.ID, Kind: kind, Severity: model.SevCritical, StartedAt: start, PeakC: &peak}
 		h.openAlert(ctx, a)
 		h.send(h.tempAlertMessage(u, a, r.TempC, r.Time, false))
 		return
 	}
-	delete(h.pending, u.ID)
+	h.clearPending(u.ID)
 	if a == nil {
 		return
 	}
@@ -113,6 +132,20 @@ func (h *Hub) evaluateUnit(ctx context.Context, u *model.Unit, r *model.Reading)
 		"unit": u.Name, "temp": i18n.Temp(r.TempC), "start": a.StartedAt, "end": since,
 		"duration": since.Sub(a.StartedAt), "peak": i18n.Temp(peak),
 	}, URL: h.link("")})
+}
+
+// worse reports whether t is further out of range than peak for an alert
+// of the given kind (warmer for "high", colder for "low").
+func worse(kind string, t, peak float64) bool {
+	if kind == model.AlertLow {
+		return t < peak
+	}
+	return t > peak
+}
+
+func (h *Hub) clearPending(unitID int64) {
+	delete(h.pending, unitID)
+	delete(h.pendingPeak, unitID)
 }
 
 func (h *Hub) tempAlertMessage(u *model.Unit, a *model.Alert, current float64, now time.Time, reminder bool) notify.Message {
@@ -229,9 +262,7 @@ func (h *Hub) repeatAlerts(ctx context.Context, now time.Time) {
 		}
 		a.LastNotifiedAt = &now
 		a.NotifyCount++
-		if err := h.store.UpdateAlert(ctx, a); err != nil {
-			h.log.Error("saving alert", "err", err)
-		}
+		h.saveAlert(ctx, a)
 		h.send(m)
 	}
 }
@@ -268,13 +299,14 @@ func (h *Hub) AckAlert(ctx context.Context, id int64, staff, action, note string
 		a.Action = action
 	}
 	if note = strings.TrimSpace(note); note != "" {
-		a.Detail = note
+		a.Note = note
 	}
-	if err := h.store.UpdateAlert(ctx, a); err != nil {
+	if err := h.saveAlert(ctx, a); err != nil {
 		return nil, err
 	}
-	h.bus.Publish(Event{Type: "alert", Data: a})
-	return a, nil
+	h.publishAlert(a)
+	c := *a
+	return &c, nil
 }
 
 // OpenAlerts returns unresolved alerts, oldest first.

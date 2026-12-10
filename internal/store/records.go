@@ -405,14 +405,15 @@ func (s *Store) GetBatch(ctx context.Context, id int64) (*model.Batch, error) {
 	return b, s.fillLastTemps(ctx, []*model.Batch{b})
 }
 
-// ListBatches returns batches that are active, or that started in [from, to).
+// ListBatches returns the active batches (activeOnly), or the batches that
+// started in [from, to).
 func (s *Store) ListBatches(ctx context.Context, activeOnly bool, from, to time.Time) ([]*model.Batch, error) {
 	q := `SELECT ` + batchCols + ` FROM cooling_batches`
 	var args []any
 	if activeOnly {
 		q += ` WHERE status = 'active'`
 	} else {
-		q += ` WHERE (started_at >= ? AND started_at < ?) OR status = 'active'`
+		q += ` WHERE started_at >= ? AND started_at < ?`
 		args = append(args, ms(from), ms(to))
 	}
 	rows, err := s.query(ctx, q+` ORDER BY started_at DESC, id DESC`, args...)
@@ -502,7 +503,7 @@ func (s *Store) ListCoolingPoints(ctx context.Context, batchID int64) ([]*model.
 
 // ---------- alerts ----------
 
-const alertCols = `id, unit_id, batch_id, kind, severity, started_at, resolved_at, acked_at, acked_by, peak_c, last_notified_at, notify_count, action, detail`
+const alertCols = `id, unit_id, batch_id, kind, severity, started_at, resolved_at, acked_at, acked_by, peak_c, last_notified_at, notify_count, action, detail, note`
 
 func scanAlert(sc interface{ Scan(...any) error }) (*model.Alert, error) {
 	var (
@@ -512,7 +513,7 @@ func scanAlert(sc interface{ Scan(...any) error }) (*model.Alert, error) {
 		resolved, acked, notifd sql.NullInt64
 		peak                    sql.NullFloat64
 	)
-	if err := sc.Scan(&a.ID, &unit, &batch, &a.Kind, &a.Severity, &started, &resolved, &acked, &a.AckedBy, &peak, &notifd, &a.NotifyCount, &a.Action, &a.Detail); err != nil {
+	if err := sc.Scan(&a.ID, &unit, &batch, &a.Kind, &a.Severity, &started, &resolved, &acked, &a.AckedBy, &peak, &notifd, &a.NotifyCount, &a.Action, &a.Detail, &a.Note); err != nil {
 		return nil, err
 	}
 	a.UnitID, a.BatchID = ptrI(unit), ptrI(batch)
@@ -524,9 +525,9 @@ func scanAlert(sc interface{ Scan(...any) error }) (*model.Alert, error) {
 
 // InsertAlert stores a new alert.
 func (s *Store) InsertAlert(ctx context.Context, a *model.Alert) error {
-	id, err := s.insert(ctx, `INSERT INTO alerts (unit_id, batch_id, kind, severity, started_at, resolved_at, acked_at, acked_by, peak_c, last_notified_at, notify_count, action, detail)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		nullI(a.UnitID), nullI(a.BatchID), a.Kind, a.Severity, ms(a.StartedAt), nullMS(a.ResolvedAt), nullMS(a.AckedAt), a.AckedBy, nullF(a.PeakC), nullMS(a.LastNotifiedAt), a.NotifyCount, a.Action, a.Detail)
+	id, err := s.insert(ctx, `INSERT INTO alerts (unit_id, batch_id, kind, severity, started_at, resolved_at, acked_at, acked_by, peak_c, last_notified_at, notify_count, action, detail, note)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		nullI(a.UnitID), nullI(a.BatchID), a.Kind, a.Severity, ms(a.StartedAt), nullMS(a.ResolvedAt), nullMS(a.AckedAt), a.AckedBy, nullF(a.PeakC), nullMS(a.LastNotifiedAt), a.NotifyCount, a.Action, a.Detail, a.Note)
 	if err != nil {
 		return err
 	}
@@ -536,8 +537,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 
 // UpdateAlert saves an alert's mutable fields.
 func (s *Store) UpdateAlert(ctx context.Context, a *model.Alert) error {
-	_, err := s.exec(ctx, `UPDATE alerts SET resolved_at = ?, acked_at = ?, acked_by = ?, peak_c = ?, last_notified_at = ?, notify_count = ?, action = ?, detail = ?, severity = ? WHERE id = ?`,
-		nullMS(a.ResolvedAt), nullMS(a.AckedAt), a.AckedBy, nullF(a.PeakC), nullMS(a.LastNotifiedAt), a.NotifyCount, a.Action, a.Detail, a.Severity, a.ID)
+	_, err := s.exec(ctx, `UPDATE alerts SET resolved_at = ?, acked_at = ?, acked_by = ?, peak_c = ?, last_notified_at = ?, notify_count = ?, action = ?, detail = ?, note = ?, severity = ? WHERE id = ?`,
+		nullMS(a.ResolvedAt), nullMS(a.AckedAt), a.AckedBy, nullF(a.PeakC), nullMS(a.LastNotifiedAt), a.NotifyCount, a.Action, a.Detail, a.Note, a.Severity, a.ID)
 	return err
 }
 
