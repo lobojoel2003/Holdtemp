@@ -24,7 +24,10 @@ jobs:
       - uses: actions/setup-go@v5
         if: matrix.language == 'go'
         with:
-          go-version-file: go.mod
+          # Newest Go release, so binaries get the latest standard library
+          # security fixes (go.mod only sets the minimum).
+          go-version: stable
+          check-latest: true
       - uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}

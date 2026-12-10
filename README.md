@@ -216,7 +216,7 @@ commit and **build number** (the CI run that produced it):
 
 ```console
 $ holdtemp version
-holdtemp v0.1.0 (build 12, commit 1a2b3c4, 2026-12-10T16:20:00Z, go1.26.0, linux/arm64)
+holdtemp v0.1.0 (build 12, commit 1a2b3c4, 2026-12-10T16:20:00Z, go1.27.5, linux/arm64)
 ```
 
 Pushing a `vX.Y.Z` tag runs the [Release workflow](.github/workflows/release.yml):

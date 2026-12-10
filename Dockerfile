@@ -2,7 +2,7 @@
 # Multi-arch image: Go cross-compiles on the build machine (no emulation),
 # the result runs as a non-root user on a distroless base.
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
