@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           # Newest Go release, so binaries get the latest standard library
           # security fixes (go.mod only sets the minimum).
@@ -63,7 +63,7 @@ jobs:
         ports: ["1883:1883"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           # Newest Go release, so binaries get the latest standard library
           # security fixes (go.mod only sets the minimum).
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           # Newest Go release, so binaries get the latest standard library
           # security fixes (go.mod only sets the minimum).
