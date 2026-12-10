@@ -134,6 +134,9 @@ release:
     owner: lobojoel2003
     name: Holdtemp
   name_template: "Holdtemp {{ .Tag }}"
+  # A release drafted in the GitHub UI before the tag was pushed gets the
+  # notes from CHANGELOG.md instead of keeping its (often empty) text.
+  mode: replace
   footer: |
     ## Install
 
