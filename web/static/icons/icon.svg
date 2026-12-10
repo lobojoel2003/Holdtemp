@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Holdtemp">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1287ad"/>
+      <stop offset="1" stop-color="#0a4a63"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <g stroke="#ffffff" stroke-width="14" stroke-linecap="round" opacity="0.9">
+    <line x1="322" y1="128" x2="366" y2="128"/>
+    <line x1="322" y1="176" x2="352" y2="176"/>
+    <line x1="322" y1="224" x2="366" y2="224"/>
+    <line x1="322" y1="272" x2="352" y2="272"/>
+  </g>
+  <path d="M206 128a50 50 0 0 1 100 0v164a86 86 0 1 1-100 0z" fill="#ffffff"/>
+  <path d="M238 232a18 18 0 0 1 36 0v84a52 52 0 1 1-36 0z" fill="#2c9fd9"/>
+</svg>

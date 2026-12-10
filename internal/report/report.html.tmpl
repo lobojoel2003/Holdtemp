@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Kitchen}} · {{t "report.title"}} · {{.Period}}</title>
+<style>
+  :root { --ink: #16212b; --muted: #5b6874; --line: #c9d1d8; --soft: #f3f6f8; --bad: #b3261e; --ok: #1e6b3a; --accent: #0b5d7a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 12px/1.45 -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", Arial, sans-serif; color: var(--ink); background: #e9eef2; }
+  .sheet { max-width: 1050px; margin: 24px auto; background: #fff; padding: 36px 40px 28px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .toolbar { max-width: 1050px; margin: 16px auto 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+  .toolbar form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .toolbar input, .toolbar select, .toolbar button { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .toolbar button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; cursor: pointer; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid var(--ink); padding-bottom: 10px; margin-bottom: 14px; gap: 24px; }
+  header h1 { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+  header .sub { font-size: 15px; font-weight: 600; color: var(--accent); }
+  header .meta { text-align: right; color: var(--muted); }
+  header .period { font-size: 14px; color: var(--ink); font-weight: 600; }
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 0 0 18px; }
+  .stat { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  .stat b { display: block; font-size: 18px; }
+  .stat span { color: var(--muted); font-size: 11px; }
+  h2 { font-size: 15px; margin: 22px 0 4px; padding-bottom: 3px; border-bottom: 1px solid var(--line); }
+  .note { color: var(--muted); margin: 2px 0 8px; }
+  .unit { break-inside: avoid; page-break-inside: avoid; margin: 10px 0 14px; }
+  .unit h3 { font-size: 13px; margin: 0 0 4px; display: flex; gap: 14px; flex-wrap: wrap; align-items: baseline; }
+  .unit h3 small { font-weight: 400; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { border: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); font-weight: 600; font-size: 11px; }
+  td.n, th.n { text-align: right; white-space: nowrap; }
+  td.bad { color: var(--bad); font-weight: 700; }
+  td.bad::after { content: " ▲"; font-size: 9px; }
+  td.ok { color: var(--ok); font-weight: 600; }
+  td.fail { color: var(--bad); font-weight: 700; }
+  tr.nodata td { color: var(--muted); }
+  .empty { color: var(--muted); font-style: italic; margin: 4px 0 10px; }
+  .sign { display: grid; grid-template-columns: 2fr 1.4fr 1fr; gap: 24px; margin-top: 30px; break-inside: avoid; }
+  .sign div { border-top: 1px solid var(--ink); padding-top: 4px; color: var(--muted); font-size: 11px; }
+  footer { margin-top: 18px; color: var(--muted); font-size: 10.5px; display: flex; justify-content: space-between; gap: 18px; }
+  @media print {
+    @page { size: letter landscape; margin: 12mm; }
+    body { background: #fff; font-size: 10.5px; }
+    .toolbar { display: none; }
+    .sheet { margin: 0; padding: 0; box-shadow: none; max-width: none; }
+    h2 { break-after: avoid; }
+    thead { display: table-header-group; }
+    tr { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <form method="get">
+    <label>{{t "report.from"}} <input type="date" name="from" value="{{.From}}"></label>
+    <label>{{t "report.to"}} <input type="date" name="to" value="{{.To}}"></label>
+    <select name="lang" aria-label="Language">{{range .Languages}}<option value="{{.Code}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+    <select name="unit" aria-label="Unit"><option value="F">°F</option><option value="C">°C</option></select>
+    <button type="submit">↻</button>
+  </form>
+  <button class="primary" onclick="window.print()">🖨 {{t "report.print"}}</button>
+</div>
+<script>
+  // Keep the unit picker in step with the report.
+  (function () { var u = new URLSearchParams(location.search).get("unit"); if (u) document.querySelector('select[name=unit]').value = u.toUpperCase(); })();
+</script>
+<main class="sheet">
+<header>
+  <div>
+    <h1>{{.Kitchen}}</h1>
+    <div class="sub">{{t "report.title"}}</div>
+  </div>
+  <div class="meta">
+    <div class="period">{{.Period}}</div>
+    <div>{{.Generated}}</div>
+  </div>
+</header>
+
+<section class="stats">
+  <div class="stat"><b>{{.Stats.Units}}</b><span>{{t "report.units"}}</span></div>
+  <div class="stat"><b>{{.Stats.Readings}}</b><span>{{t "report.readings"}}</span></div>
+  <div class="stat"><b>{{.Stats.Excursions}}</b><span>{{t "report.alarms"}}</span></div>
+  <div class="stat"><b>{{.Stats.Checks}}{{if .Stats.FailedChecks}} <small style="color:var(--bad)">({{.Stats.FailedChecks}} {{t "report.fail"}})</small>{{end}}</b><span>{{t "report.checks"}}</span></div>
+  <div class="stat"><b>{{.Stats.Batches}}{{if .Stats.FailedBatches}} <small style="color:var(--bad)">({{.Stats.FailedBatches}} {{t "report.fail"}})</small>{{end}}</b><span>{{t "report.cooling"}}</span></div>
+</section>
+
+<h2>{{t "report.units"}}</h2>
+<p class="note">{{.UnitsNote}}</p>
+{{range .Units}}
+<div class="unit">
+  <h3>{{.Name}} <small>{{.Kind}}</small> <small>{{t "report.limit"}}: <b>{{.Limit}}</b></small>{{if .Sensor}} <small>{{t "report.sensor"}}: {{.Sensor}}</small>{{end}}</h3>
+  <table>
+    <thead><tr>
+      <th>{{t "report.date"}}</th>
+      {{range $.CheckTimes}}<th class="n">{{.}}</th>{{end}}
+      <th class="n">{{t "report.min"}}</th><th class="n">{{t "report.max"}}</th>
+      <th class="n">{{t "report.outOfRange"}}</th><th class="n">{{t "report.alarms"}}</th>
+    </tr></thead>
+    <tbody>
+    {{range .Days}}<tr{{if .NoData}} class="nodata"{{end}}>
+      <td>{{.Date}}</td>
+      {{range .At}}<td class="n{{if .Bad}} bad{{end}}">{{.Text}}</td>{{end}}
+      <td class="n{{if .Low.Bad}} bad{{end}}">{{.Low.Text}}</td><td class="n{{if .High.Bad}} bad{{end}}">{{.High.Text}}</td>
+      <td class="n">{{.OutOfRange}}</td><td class="n{{if .Alarms}} bad{{end}}">{{.Alarms}}</td>
+    </tr>{{end}}
+    </tbody>
+  </table>
+</div>
+{{else}}<p class="empty">{{t "report.none"}}</p>{{end}}
+
+<h2>{{t "report.checks"}}</h2>
+{{if .Checks}}
+<table>
+  <thead><tr><th>{{t "report.date"}}</th><th>{{t "report.time"}}</th><th>{{t "report.item"}}</th><th>{{t "report.kind"}}</th><th class="n">{{t "report.temp"}}</th><th class="n">{{t "report.limit"}}</th><th>{{t "report.result"}}</th><th>{{t "report.action"}}</th><th>{{t "report.initials"}}</th></tr></thead>
+  <tbody>
+  {{range .Checks}}<tr>
+    <td>{{.Date}}</td><td>{{.Time}}</td><td>{{.Item}}</td><td>{{.Kind}}</td>
+    <td class="n{{if not .OK}} bad{{end}}">{{.Temp}}</td><td class="n">{{.Limit}}</td>
+    {{if .OK}}<td class="ok">{{t "report.pass"}}</td>{{else}}<td class="fail">{{t "report.fail"}}</td>{{end}}
+    <td>{{.Action}}{{if .Note}} — {{.Note}}{{end}}</td><td>{{.Staff}}</td>
+  </tr>{{end}}
+  </tbody>
+</table>
+{{else}}<p class="empty">{{t "report.none"}}</p>{{end}}
+
+<h2>{{t "report.cooling"}}</h2>
+<p class="note">{{.CoolNote}}</p>
+{{if .Cooling}}
+<table>
+  <thead><tr><th>{{t "report.item"}}</th><th>{{t "report.date"}}</th><th>{{t "report.start"}}</th><th class="n">{{t "report.temp"}}</th><th class="n">{{t "report.at2h"}}</th><th class="n">{{.Reached1}}</th><th class="n">{{.Reached2}}</th><th>{{t "report.status"}}</th><th>{{t "report.action"}}</th><th>{{t "report.initials"}}</th></tr></thead>
+  <tbody>
+  {{range .Cooling}}<tr>
+    <td>{{.Item}}<br><small>{{.Profile}}</small></td><td>{{.Date}}</td><td>{{.Start}}</td><td class="n">{{.StartTemp}}</td>
+    <td class="n">{{.At2h}}</td><td class="n">{{if .Reached1}}{{.Reached1}}{{else}}—{{end}}</td><td class="n">{{.Reached2}}</td>
+    <td class="{{if .Passed}}ok{{else if .Failed}}fail{{end}}">{{.Status}}</td><td>{{.Action}}{{if .Note}}<br><small>{{.Note}}</small>{{end}}</td><td>{{.Staff}}</td>
+  </tr>{{end}}
+  </tbody>
+</table>
+{{else}}<p class="empty">{{t "report.none"}}</p>{{end}}
+
+<h2>{{t "report.alerts"}}</h2>
+{{if .Alerts}}
+<table>
+  <thead><tr><th>{{t "report.item"}}</th><th>{{t "report.problem"}}</th><th>{{t "report.from"}}</th><th>{{t "report.to"}}</th><th class="n">{{t "report.duration"}}</th><th class="n">{{t "report.worst"}}</th><th>{{t "report.action"}}</th><th>{{t "report.ackedBy"}}</th></tr></thead>
+  <tbody>
+  {{range .Alerts}}<tr>
+    <td>{{.Subject}}</td><td>{{.Problem}}</td><td>{{.From}}</td><td{{if .Ongoing}} class="fail"{{end}}>{{.To}}</td>
+    <td class="n">{{.Duration}}</td><td class="n">{{.Worst}}</td><td>{{.Action}}{{if .Note}} — {{.Note}}{{end}}</td><td>{{.AckedBy}}</td>
+  </tr>{{end}}
+  </tbody>
+</table>
+{{else}}<p class="empty">{{t "report.none"}}</p>{{end}}
+
+<div class="sign">
+  <div>{{t "report.verified"}}</div>
+  <div>{{t "report.signature"}}</div>
+  <div>{{t "report.date"}}</div>
+</div>
+<footer>
+  <span>{{t "report.integrity"}}{{if .Footer}} {{.Footer}}{{end}}</span>
+  <span>Holdtemp</span>
+</footer>
+</main>
+</body>
+</html>
